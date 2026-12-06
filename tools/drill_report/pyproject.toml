@@ -1,0 +1,12 @@
+[project]
+name = "drill-report"
+version = "1.0.0"
+description = "Incident metrics (time to detect, alert and recover) from OpsCircuit game-day drill logs"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
