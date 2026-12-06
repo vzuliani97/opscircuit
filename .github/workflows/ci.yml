@@ -71,6 +71,29 @@ jobs:
         if: always()
         run: make clean
 
+  drill-report:
+    name: Drill metrics (Python, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/drill_report
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pytest==9.2.0 ruff==0.17.6
+      - name: Lint
+        run: ruff check .
+      - name: Unit tests against the recorded drill logs
+        run: pytest -q
+      - name: Report every recorded drill
+        run: python3 drill_report.py ../../docs/incidents/drill-*.log >> "$GITHUB_STEP_SUMMARY"
+      # The postmortem's action item as a check: after the absent() fix, a full outage must page within 3 minutes.
+      - name: Outage must page within 180 s
+        run: python3 drill_report.py --max-time-to-alert 180 ../../docs/incidents/drill-outage-after-fix.log
+
   security:
     name: Security (secrets, dependencies, IaC)
     runs-on: ubuntu-latest
