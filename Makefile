@@ -12,7 +12,7 @@ K8S_SCHEMA_VERSION := 1.33.0
 KYVERNO_VERSION := v1.19.1
 WORKLOAD_POLICIES := policies/restricted-pods.yaml policies/require-resources-and-probes.yaml policies/require-image-tag.yaml
 
-.PHONY: drill-outage drill-bad-deploy drill-unsigned-image policies up tools cluster images secrets deploy observability argocd gitops-secret gitops argocd-password \
+.PHONY: drill-outage drill-bad-deploy drill-unsigned-image drill-report policies up tools cluster images secrets deploy observability argocd gitops-secret gitops argocd-password \
         argocd-ui smoke status validate tf-validate down
 
 ## Full local platform: cluster + PayPoint + Prometheus/Grafana
@@ -86,6 +86,10 @@ drill-bad-deploy:
 ## Supply chain: an image NekoBet's CI did not sign is refused at admission (run `make policies` first)
 drill-unsigned-image:
 	./scripts/drills.sh unsigned-image
+
+## Time to detect, alert and recover for every recorded drill (Python)
+drill-report:
+	python3 tools/drill_report/drill_report.py docs/incidents/drill-*.log
 
 ## Kyverno admission control in the cluster, then the policies in policies/
 policies:

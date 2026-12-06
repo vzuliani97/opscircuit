@@ -33,6 +33,7 @@ Everything in this repository:
 | GitOps and CI/CD | Argo CD 3.5 (sync and self-heal), GitHub Actions (actions pinned by SHA) |
 | Observability | Prometheus 3, Grafana 13 (dashboards as code), Alertmanager 0.34 |
 | Incident automation | n8n 2.43 (self-hosted), PostgreSQL 18, Node.js test runner: 15 integration tests |
+| Drill metrics | Python 3.13 tool that reads the drill logs (time to detect, alert, recover), pytest: 10 tests, a CI check that an outage pages within 180 s |
 | Infrastructure as code | Terraform with the AWS provider 6 (VPC, EKS, RDS, ECR), validated in CI, never applied |
 | Security and policy | Kyverno 1.19 (`ValidatingPolicy`, `ImageValidatingPolicy`), cosign keyless signature verification, Checkov 3.4, kubeconform, NetworkPolicies, Pod Security Admission, non-root workloads, ShellCheck |
 
@@ -84,6 +85,15 @@ Notifications are retried a bounded number of times. An execution that fails any
 ### 5. Practice the bad day
 
 The outage drill removed every backend pod and showed that the "backend down" alert could never fire (no pods, no `up` series); an `absent()` rule fixed it. The bad-release drill was contained and rolled back. Both are in the [postmortem](docs/incidents/2026-10-30-postmortem.md).
+
+A Python tool ([`tools/drill_report`](tools/drill_report/drill_report.py), `make drill-report`) turns the recorded drill logs into incident metrics, and CI fails if the outage drill would page later than 3 minutes:
+
+| Drill | Detect | Alert | Recover | Outcome |
+|---|---|---|---|---|
+| Outage, before the fix | 22 s | never | 224 s | outage never paged anyone |
+| Outage, after the `absent()` fix | 41 s | 114 s | 224 s | paged after 114 s |
+| Bad deploy | 11 s | n/a | 88 s | rolled back, users kept getting 200 |
+| Unsigned image | n/a | n/a | n/a | unsigned image denied, signed image admitted |
 
 ## What is verified (on the local cluster)
 
