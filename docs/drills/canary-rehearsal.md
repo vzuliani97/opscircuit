@@ -46,3 +46,26 @@ proven one; the probe now logs the time of every failed request (`reports/stable
 - Fixing the desired state takes 0 s because v2 is still the stable ReplicaSet; in GitOps the same fix is a
   revert commit that Argo CD syncs.
 - One run on a single-node cluster; numbers vary between runs.
+
+## On Amazon EKS (2026-12-07)
+
+[eks-rehearsal.yml run 47931856221](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221), sandbox account:
+
+| Step | Result |
+|---|---|
+| Image | `ghcr.io/vzuliani97/paypoint-frontend` by digest; `cosign verify` required the signer to be `nekobet/.github/workflows/ci.yml@refs/heads/main` |
+| Cluster | EKS 1.34 (eks.39), two on-demand `t3.small` nodes in public subnets, API endpoint open to the runner's /32 only; created in 722 s |
+| Healthy release (v2) | promoted after a passing analysis in 19 s |
+| Broken release (v3) | aborted after a failing analysis in 21 s; stable probe 240 ok / 0 failed |
+| Destroy | 683 s; 0 resources in Terraform state, no cluster; the one security group the tagging index still listed no longer existed |
+
+What it took to get there, kept because it is the useful part:
+
+1. **Free plan instance types.** The first apply created the control plane but the node group never got an instance: the
+   account is on the AWS free plan, which refused `t3.medium` spot as "not eligible for Free Tier". `t3.small` on demand is
+   eligible.
+2. **Cancelled apply, stale lock.** Cancelling that run left the node group still creating and the S3 state lock in place,
+   so the always-run destroy could not take the lock. I deleted the node group by hand, added a `destroy-only` mode that
+   skips the lock, and made it remove the stale lock file once the state is empty.
+3. Cost of the three attempts: about an hour and a half of EKS control plane and about 25 minutes of two `t3.small` nodes, well under
+   a dollar.
