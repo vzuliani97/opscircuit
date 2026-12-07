@@ -138,7 +138,9 @@ jobs:
           # Variables only shape the plan; for destroy-only any valid values will do.
           export TF_VAR_admin_cidrs="${TF_VAR_admin_cidrs:-[\"127.0.0.1/32\"]}" TF_VAR_expires_at="${TF_VAR_expires_at:-$(date -u +%F)}"
           start=$SECONDS
-          terraform destroy -input=false -auto-approve -no-color > ../../reports/terraform-destroy.log || true
+          # A cancelled apply leaves its S3 lock file behind; destroy-only runs alone (concurrency group) and skips it.
+          lock=""; [ "${{ inputs.mode }}" = destroy-only ] && lock="-lock=false"
+          terraform destroy -input=false -auto-approve -no-color $lock > ../../reports/terraform-destroy.log || true
           echo "DESTROY_SECONDS=$(( SECONDS - start ))" >> "$GITHUB_ENV"
           tail -2 ../../reports/terraform-destroy.log
           left=$(terraform state list 2>/dev/null | wc -l)
