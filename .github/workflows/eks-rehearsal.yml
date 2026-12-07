@@ -150,6 +150,10 @@ jobs:
           clusters=$(aws eks list-clusters --query "length(clusters[?@=='opscircuit-rehearsal'])" --output text)
           echo "{\"terraform_state_resources\": $left, \"tagged_resources_left\": $tagged, \"clusters_left\": $clusters}" \
             | tee ../../reports/residual.json
+          # destroy-only skipped the lock; once nothing is left, remove the stale lock file a cancelled apply left.
+          if [ "${{ inputs.mode }}" = destroy-only ] && [ "$left" = 0 ]; then
+            aws s3 rm "s3://${{ vars.TF_STATE_BUCKET }}/opscircuit/eks-rehearsal/terraform.tfstate.tflock" || true
+          fi
           test "$left" = 0 && test "$clusters" = 0
 
       - name: Summary
