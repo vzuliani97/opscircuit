@@ -136,9 +136,12 @@ jobs:
           import json, sys
           m = json.load(sys.stdin)["manifests"]
           print(next(x["digest"] for x in m if x.get("platform", {}).get("architecture") == "amd64"))')
-          signed=$(kubectl run admission-signed -n canary-lab --image="$IMAGE" --restart=Never --dry-run=server -o name 2>&1) \
+          # Own namespace: canary-lab enforces Pod Security "restricted", which would reject these bare test pods
+          # before Kyverno sees them. Server-side dry runs: nothing is scheduled.
+          kubectl create namespace admission-test --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+          signed=$(kubectl run admission-signed -n admission-test --image="$IMAGE" --restart=Never --dry-run=server -o name 2>&1) \
             && signed_ok=true || signed_ok=false
-          unsigned=$(kubectl run admission-unsigned -n canary-lab --image="$IMAGE_REPO@$platform" --restart=Never \
+          unsigned=$(kubectl run admission-unsigned -n admission-test --image="$IMAGE_REPO@$platform" --restart=Never \
             --dry-run=server -o name 2>&1) && unsigned_ok=true || unsigned_ok=false
           echo "signed: $signed_ok ($signed)"; echo "unsigned: $unsigned_ok"; echo "$unsigned" | tail -3
           SIGNED_OK=$signed_ok UNSIGNED_OK=$unsigned_ok REASON="$unsigned" python3 - <<'PY' > reports/admission.json
