@@ -6,6 +6,12 @@ name: eks-rehearsal
 # about 40 minutes of cluster time.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: rehearse (create, test, destroy) or destroy-only (clean up after an interrupted run)
+        type: choice
+        options: [rehearse, destroy-only]
+        default: rehearse
 
 permissions:
   contents: read
@@ -42,6 +48,7 @@ jobs:
       - run: mkdir -p reports
 
       - name: "B-03: resolve the image digest and verify who signed it"
+        if: inputs.mode == 'rehearse'
         run: |
           digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{json .Manifest}}' \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
@@ -69,6 +76,7 @@ jobs:
             -backend-config="region=$AWS_REGION"
 
       - name: "B-05: apply (API endpoint open to this runner only)"
+        if: inputs.mode == 'rehearse'
         working-directory: ${{ env.TF_DIR }}
         run: |
           ip=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
@@ -81,6 +89,7 @@ jobs:
           tail -3 ../../reports/terraform-apply.log
 
       - name: Cluster identity
+        if: inputs.mode == 'rehearse'
         run: |
           name=$(terraform -chdir="$TF_DIR" output -raw cluster_name)
           aws eks update-kubeconfig --name "$name" --region "$AWS_REGION" > /dev/null
@@ -91,6 +100,7 @@ jobs:
           kubectl version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'
 
       - name: Install Argo Rollouts
+        if: inputs.mode == 'rehearse'
         run: |
           kubectl create namespace argo-rollouts
           kubectl apply --server-side -n argo-rollouts \
@@ -98,6 +108,7 @@ jobs:
           kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=300s
 
       - name: "B-07/B-08: canary rehearsal on EKS (healthy promoted, broken aborted)"
+        if: inputs.mode == 'rehearse'
         env:
           PULL_POLICY: IfNotPresent
           ENVIRONMENT: Amazon EKS (sandbox account, 2 t3.small nodes)
@@ -124,6 +135,8 @@ jobs:
         if: always()
         working-directory: ${{ env.TF_DIR }}
         run: |
+          # Variables only shape the plan; for destroy-only any valid values will do.
+          export TF_VAR_admin_cidrs="${TF_VAR_admin_cidrs:-[\"127.0.0.1/32\"]}" TF_VAR_expires_at="${TF_VAR_expires_at:-$(date -u +%F)}"
           start=$SECONDS
           terraform destroy -input=false -auto-approve -no-color > ../../reports/terraform-destroy.log || true
           echo "DESTROY_SECONDS=$(( SECONDS - start ))" >> "$GITHUB_ENV"
