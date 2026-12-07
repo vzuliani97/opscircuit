@@ -1,0 +1,171 @@
+name: eks-rehearsal
+
+# Manual only. Creates a small EKS cluster in the sandbox account, deploys the NekoBet frontend by a
+# signature-verified digest, runs the same canary rehearsal as on kind, then destroys everything and fails
+# if anything tagged with this run is left. Costs cents: no NAT gateway, no database, two spot nodes,
+# about 40 minutes of cluster time.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-sandbox
+  cancel-in-progress: false
+
+env:
+  ARGO_ROLLOUTS_VERSION: v1.10.2
+  IMAGE_REPO: ghcr.io/vzuliani97/paypoint-frontend
+  TF_DIR: terraform/aws-rehearsal
+
+jobs:
+  eks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: aws-sandbox
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_VAR_region: ${{ vars.AWS_REGION }}
+      TF_VAR_permissions_boundary_arn: ${{ vars.PERMISSIONS_BOUNDARY_ARN }}
+      TF_VAR_run_id: ${{ github.run_id }}
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: { terraform_version: 1.16.7, terraform_wrapper: false }
+      - run: mkdir -p reports
+
+      - name: "B-03: resolve the image digest and verify who signed it"
+        run: |
+          digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{json .Manifest}}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          ref="$IMAGE_REPO@$digest"
+          cosign verify "$ref" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/vzuliani97/nekobet/\.github/workflows/ci\.yml@refs/heads/main$' \
+            > reports/cosign-verify.json
+          echo "IMAGE=$ref" >> "$GITHUB_ENV"
+          echo "verified $ref"
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }} # a secret so the log masks the account ID
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: opscircuit-eks-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Terraform init (state in the sandbox bucket)
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=opscircuit/eks-rehearsal/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION"
+
+      - name: "B-05: apply (API endpoint open to this runner only)"
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          ip=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "TF_VAR_admin_cidrs=[\"$ip/32\"]" >> "$GITHUB_ENV"
+          echo "TF_VAR_expires_at=$(date -u -d '+1 day' +%F)" >> "$GITHUB_ENV"
+          export TF_VAR_admin_cidrs="[\"$ip/32\"]" TF_VAR_expires_at="$(date -u -d '+1 day' +%F)"
+          start=$SECONDS
+          terraform apply -input=false -auto-approve -no-color > ../../reports/terraform-apply.log
+          echo "APPLY_SECONDS=$(( SECONDS - start ))" >> "$GITHUB_ENV"
+          tail -3 ../../reports/terraform-apply.log
+
+      - name: Cluster identity
+        run: |
+          name=$(terraform -chdir="$TF_DIR" output -raw cluster_name)
+          aws eks update-kubeconfig --name "$name" --region "$AWS_REGION" > /dev/null
+          aws eks describe-cluster --name "$name" \
+            --query 'cluster.{version:version,platform:platformVersion,status:status}' > reports/eks-cluster.json
+          kubectl get nodes -o custom-columns=NAME:.metadata.name,STATUS:.status.conditions[-1].type,VERSION:.status.nodeInfo.kubeletVersion,INSTANCE:.metadata.labels.node\\.kubernetes\\.io/instance-type,CAPACITY:.metadata.labels.eks\\.amazonaws\\.com/capacityType \
+            | tee reports/eks-nodes.txt
+          kubectl version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'
+
+      - name: Install Argo Rollouts
+        run: |
+          kubectl create namespace argo-rollouts
+          kubectl apply --server-side -n argo-rollouts \
+            -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
+          kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=300s
+
+      - name: "B-07/B-08: canary rehearsal on EKS (healthy promoted, broken aborted)"
+        env:
+          PULL_POLICY: IfNotPresent
+          ENVIRONMENT: Amazon EKS (sandbox account, 2 spot t3.medium nodes)
+          LIMITATIONS: Replica-weighted canary (no traffic router); one run on an ephemeral two-node EKS cluster.
+        run: ./scripts/canary-rehearsal.sh
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n canary-lab get rollout,rs,pods,analysisrun -o wide || true
+          kubectl -n canary-lab describe rollout frontend | tail -40 || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -30 || true
+
+      # A fresh session: the first one may be close to its one-hour limit by now.
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: always()
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: opscircuit-eks-destroy-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: "B-13: destroy and check for leftovers"
+        if: always()
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          start=$SECONDS
+          terraform destroy -input=false -auto-approve -no-color > ../../reports/terraform-destroy.log || true
+          echo "DESTROY_SECONDS=$(( SECONDS - start ))" >> "$GITHUB_ENV"
+          tail -2 ../../reports/terraform-destroy.log
+          left=$(terraform state list 2>/dev/null | wc -l)
+          tagged=$(aws resourcegroupstaggingapi get-resources \
+            --tag-filters "Key=RunId,Values=$GITHUB_RUN_ID" "Key=Project,Values=opscircuit" \
+            --query 'length(ResourceTagMappingList)' --output text)
+          clusters=$(aws eks list-clusters --query "length(clusters[?@=='opscircuit-rehearsal'])" --output text)
+          echo "{\"terraform_state_resources\": $left, \"tagged_resources_left\": $tagged, \"clusters_left\": $clusters}" \
+            | tee ../../reports/residual.json
+          test "$left" = 0 && test "$clusters" = 0
+
+      - name: Summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          def load(p):
+              try:
+                  return json.load(open(p))
+              except Exception:
+                  return None
+          print("### EKS rehearsal")
+          print(f"- image (cosign-verified signer: nekobet ci.yml on main): `{os.environ.get('IMAGE', '?').split('@')[-1][:19]}…`")
+          if c := load("reports/eks-cluster.json"):
+              print(f"- cluster: EKS {c['version']} ({c['platform']}), created in {os.environ.get('APPLY_SECONDS', '?')} s")
+          if os.path.exists("reports/eks-nodes.txt"):
+              print("```\n" + open("reports/eks-nodes.txt").read().strip() + "\n```")
+          if r := load("reports/canary-rehearsal.json"):
+              s = r["seconds"]
+              print(f"- canary: {r['status']}; v2 promoted in {s['v2_promoted_after_passing_analysis']} s, "
+                    f"v3 aborted in {s['v3_aborted_after_failing_analysis']} s, stable probe "
+                    f"{r['stable_probe_during_bad_release']['ok']} ok / {r['stable_probe_during_bad_release']['failed']} failed")
+          if z := load("reports/residual.json"):
+              print(f"- destroy: {os.environ.get('DESTROY_SECONDS', '?')} s; leftovers {z}")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eks-rehearsal
+          path: |
+            reports/
+            !reports/terraform-*.log
+          retention-days: 30

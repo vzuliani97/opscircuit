@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Canary rehearsal on a kind cluster with Argo Rollouts.
+# Canary rehearsal with Argo Rollouts, on kind (default) or EKS.
 #   1. deploy v1 and wait until Healthy
 #   2. healthy release v2: canary analysis passes, the rollout is promoted
 #   3. broken release v3: canary analysis fails, the rollout aborts, stable keeps serving
 #   4. fix the desired state back to v2 and confirm Healthy
 # Writes reports/canary-rehearsal.json. Requires: kubectl context on the cluster,
-# Argo Rollouts installed, image paypoint-frontend:v1 loaded into the nodes.
+# Argo Rollouts installed and the frontend image reachable: on kind it is loaded into the nodes
+# (paypoint-frontend:v1, pull policy Never); on EKS set IMAGE to a registry digest and PULL_POLICY=IfNotPresent.
 set -euo pipefail
+
+IMAGE=${IMAGE:-paypoint-frontend:v1}
+PULL_POLICY=${PULL_POLICY:-Never}
+ENVIRONMENT=${ENVIRONMENT:-kind (GitHub Actions runner)}
+LIMITATIONS=${LIMITATIONS:-Replica-weighted canary (no traffic router); one run on a single-node kind cluster.}
 
 NS=canary-lab
 OUT=${OUT:-reports/canary-rehearsal.json}
@@ -30,7 +36,8 @@ wait_phase() { # wait_phase <wanted> <timeout-seconds>
 }
 
 echo "== deploy v1"
-kubectl apply -f rollouts/lab.yaml
+sed -e "s#image: paypoint-frontend:v1#image: $IMAGE#" -e "s#imagePullPolicy: Never#imagePullPolicy: $PULL_POLICY#" \
+  rollouts/lab.yaml | kubectl apply -f -
 t_v1=$(wait_phase Healthy 180)
 rs_v1=$(stable_hash)
 
@@ -45,8 +52,8 @@ rs_v2=$(stable_hash)
 echo "== broken release v3 (stable probe running in parallel)"
 $K delete pod stable-probe --ignore-not-found --wait=true >/dev/null
 # shellcheck disable=SC2016 # the probe script is expanded inside the pod
-$K run stable-probe --image=paypoint-frontend:v1 --image-pull-policy=Never --restart=Never \
-  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"stable-probe","image":"paypoint-frontend:v1","imagePullPolicy":"Never","command":["sh","-c","ok=0; fail=0; for i in $(seq 1 240); do if wget -q -O /dev/null -T 2 http://frontend-stable:8080/; then ok=$((ok+1)); else fail=$((fail+1)); echo \"failed at $(date -u +%H:%M:%S)\"; fi; sleep 0.5; done; echo ok=$ok fail=$fail"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' >/dev/null
+$K run stable-probe --image="$IMAGE" --image-pull-policy="$PULL_POLICY" --restart=Never \
+  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"stable-probe","image":"'"$IMAGE"'","imagePullPolicy":"'"$PULL_POLICY"'","command":["sh","-c","ok=0; fail=0; for i in $(seq 1 240); do if wget -q -O /dev/null -T 2 http://frontend-stable:8080/; then ok=$((ok+1)); else fail=$((fail+1)); echo \"failed at $(date -u +%H:%M:%S)\"; fi; sleep 0.5; done; echo ok=$ok fail=$fail"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' >/dev/null
 $K wait --for=condition=Ready pod/stable-probe --timeout=60s >/dev/null
 t_bad0=$SECONDS
 $K patch rollout frontend --type=json -p '[
@@ -81,7 +88,7 @@ status=PASS
 cat > "$OUT" <<JSON
 {
   "status": "$status",
-  "environment": "kind (GitHub Actions runner)",
+  "environment": "$ENVIRONMENT",
   "seconds": {
     "v1_healthy": $t_v1,
     "v2_promoted_after_passing_analysis": $t_v2,
@@ -92,7 +99,8 @@ cat > "$OUT" <<JSON
   "stable_probe_during_bad_release": {"ok": $stable_ok, "failed": $stable_fail},
   "abort_message": "$aborted_msg",
   "analysis_runs": "$(echo "$analysis_result" | xargs)",
-  "limitations": "Replica-weighted canary (no traffic router); one run on a single-node kind cluster."
+  "image": "$IMAGE",
+  "limitations": "$LIMITATIONS"
 }
 JSON
 python3 -m json.tool "$OUT"   # fails the run if the report is not valid JSON
