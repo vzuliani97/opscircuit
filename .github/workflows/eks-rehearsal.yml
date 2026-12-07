@@ -22,6 +22,7 @@ concurrency:
 
 env:
   ARGO_ROLLOUTS_VERSION: v1.10.2
+  KYVERNO_VERSION: v1.19.1
   IMAGE_REPO: ghcr.io/vzuliani97/paypoint-frontend
   TF_DIR: terraform/aws-rehearsal
 
@@ -107,6 +108,17 @@ jobs:
             -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
           kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=300s
 
+      - name: "B-09: Kyverno admits only images signed by NekoBet's CI"
+        if: inputs.mode == 'rehearse'
+        run: |
+          kubectl apply --server-side -f "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/install.yaml" > /dev/null
+          kubectl -n kyverno rollout status deployment/kyverno-admission-controller --timeout=300s
+          for i in $(seq 1 24); do
+            kubectl apply -f policies/verify-nekobet-images.yaml && break
+            echo "webhook not ready, retrying in 5 s"; sleep 5
+          done
+          sleep 10  # let the webhook configuration for the new policy register
+
       - name: "B-07/B-08: canary rehearsal on EKS (healthy promoted, broken aborted)"
         if: inputs.mode == 'rehearse'
         env:
@@ -114,6 +126,32 @@ jobs:
           ENVIRONMENT: Amazon EKS (sandbox account, 2 t3.small nodes)
           LIMITATIONS: Replica-weighted canary (no traffic router); one run on an ephemeral two-node EKS cluster.
         run: ./scripts/canary-rehearsal.sh
+
+      - name: "B-09: the same image under a digest nobody signed is refused"
+        if: inputs.mode == 'rehearse'
+        run: |
+          # The signature covers the multi-arch index. The linux/amd64 manifest inside it is the same bytes under
+          # another digest, and nobody signed that digest, so admission must refuse it.
+          platform=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --raw | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)["manifests"]
+          print(next(x["digest"] for x in m if x.get("platform", {}).get("architecture") == "amd64"))')
+          signed=$(kubectl run admission-signed -n canary-lab --image="$IMAGE" --restart=Never --dry-run=server -o name 2>&1) \
+            && signed_ok=true || signed_ok=false
+          unsigned=$(kubectl run admission-unsigned -n canary-lab --image="$IMAGE_REPO@$platform" --restart=Never \
+            --dry-run=server -o name 2>&1) && unsigned_ok=true || unsigned_ok=false
+          echo "signed: $signed_ok ($signed)"; echo "unsigned: $unsigned_ok"; echo "$unsigned" | tail -3
+          SIGNED_OK=$signed_ok UNSIGNED_OK=$unsigned_ok REASON="$unsigned" python3 - <<'PY' > reports/admission.json
+          import json, os
+          reason = os.environ["REASON"]
+          print(json.dumps({
+              "signed_index_digest_admitted": os.environ["SIGNED_OK"] == "true",
+              "unsigned_platform_digest_admitted": os.environ["UNSIGNED_OK"] == "true",
+              "denial_message": "not signed by NekoBet" in reason,
+          }))
+          PY
+          cat reports/admission.json
+          test "$signed_ok" = true && test "$unsigned_ok" = false && grep -q '"denial_message": true' reports/admission.json
 
       - name: Diagnostics on failure
         if: failure()
@@ -177,6 +215,9 @@ jobs:
               print(f"- canary: {r['status']}; v2 promoted in {s['v2_promoted_after_passing_analysis']} s, "
                     f"v3 aborted in {s['v3_aborted_after_failing_analysis']} s, stable probe "
                     f"{r['stable_probe_during_bad_release']['ok']} ok / {r['stable_probe_during_bad_release']['failed']} failed")
+          if a := load("reports/admission.json"):
+              print(f"- admission (Kyverno ImageValidatingPolicy): signed digest admitted {a['signed_index_digest_admitted']}, "
+                    f"unsigned digest of the same image admitted {a['unsigned_platform_digest_admitted']}")
           if z := load("reports/residual.json"):
               print(f"- destroy: {os.environ.get('DESTROY_SECONDS', '?')} s; leftovers {z}")
           PY
