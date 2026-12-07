@@ -21,6 +21,12 @@ PayPoint frontend: a healthy one is promoted after a canary analysis of its HTTP
 `preStop` drain fixed 2 dropped requests the rehearsal itself had exposed).
 Record: [docs/drills/canary-rehearsal.md](docs/drills/canary-rehearsal.md).
 
+**On EKS too** ([`eks-rehearsal.yml`](.github/workflows/eks-rehearsal.yml), [run](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221)): a cut-down twin of the
+Terraform design ([`terraform/aws-rehearsal`](terraform/aws-rehearsal)) creates EKS 1.34 with two `t3.small` nodes in
+the sandbox account (722 s), the frontend is deployed by a digest whose cosign signature must come from NekoBet's CI on
+`main`, the same rehearsal passes (v2 promoted in 19 s, v3 aborted in 21 s, stable probe 240/240), and everything is
+destroyed in the same job (683 s; 0 resources left in state, no cluster, VPC or security group left).
+
 ## What I built
 
 Everything in this repository:
@@ -30,7 +36,7 @@ Everything in this repository:
 - **Supply chain and admission control:** Kyverno 1.19 with the CEL policy types. Pods must be hardened (restricted profile, read-only root), have requests, a memory limit and probes, and use an explicit tag; only images signed by NekoBet's CI on `main` may run, pinned to the verified digest. Each policy has CLI tests in CI.
 - **Drills:** a total outage, a broken release and an unsigned image, a postmortem, and the fix for an alert that could never fire (`absent()`).
 - **Incident automation (`ops-automation/`):** Alertmanager → self-hosted n8n → PostgreSQL → mock notifier, with an authenticated webhook, validation, the delivery stored before the 202, one incident per firing episode, enrichment with owner and runbook, bounded retries, dead letters and replay; 15 integration tests in CI.
-- **Cloud design:** Terraform for AWS (VPC, EKS, RDS, ECR), validated in CI and never applied, because applying it would cost money.
+- **Cloud design:** Terraform for AWS (VPC, EKS, RDS, ECR), validated in CI and never applied as a whole, because it would cost about USD 140/month. A cut-down EKS version (no NAT, no RDS) was applied, tested and destroyed in one run.
 
 ![Grafana dashboard provisioned as code: pods, sales by status, request rate, p95 latency, error ratio, memory](docs/screenshots/grafana-dashboard.png)
 
@@ -43,7 +49,7 @@ Everything in this repository:
 | Observability | Prometheus 3, Grafana 13 (dashboards as code), Alertmanager 0.34 |
 | Incident automation | n8n 2.43 (self-hosted), PostgreSQL 18, Node.js test runner: 15 integration tests |
 | Drill metrics | Python 3.13 tool that reads the drill logs (time to detect, alert, recover), pytest: 10 tests, a CI check that an outage pages within 180 s |
-| Infrastructure as code | Terraform with the AWS provider 6 (VPC, EKS, RDS, ECR), validated in CI, never applied |
+| Infrastructure as code | Terraform with the AWS provider 6 (VPC, EKS, RDS, ECR), validated in CI; the full design never applied, a cut-down EKS twin applied and destroyed |
 | Security and policy | Kyverno 1.19 (`ValidatingPolicy`, `ImageValidatingPolicy`), cosign keyless signature verification, Checkov 3.4, kubeconform, NetworkPolicies, Pod Security Admission, non-root workloads, ShellCheck |
 
 ## Processes, step by step
@@ -124,7 +130,7 @@ A Python tool ([`tools/drill_report`](tools/drill_report/drill_report.py), `make
 | **Self-heal**: Deployment deleted by hand | Recreated by Argo CD in 2 s | Drill 2026-10-30 |
 | CI on GitHub (validate, Kyverno policy tests, Terraform, Checkov, Gitleaks, shellcheck) | Green | Actions tab |
 | **n8n incident automation lab**: authenticated Alertmanager webhook, validation, deduplication, enrichment, bounded retry, dead letters, replay, restart | 15/15 integration tests, locally and in CI | [Verification](docs/INCIDENT_AUTOMATION_VERIFICATION.md) |
-| **Terraform applied on AWS** | **Never applied** (it would cost money) | — |
+| **Terraform applied on AWS** | Full design: **never applied**. Cut-down EKS rehearsal: applied, canary PASS, destroyed with no leftovers | [run](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221) |
 
 ## Architecture
 
@@ -200,7 +206,7 @@ make down
 - Kyverno admission policies ([`policies/`](policies/)), written in the CEL policy types that replace `ClusterPolicy` (deprecated in Kyverno 1.19): restricted pods with a read-only root filesystem; CPU and memory requests, a memory limit and probes; an explicit image tag; and a cosign keyless signature from NekoBet's CI on `main`. The signature policy checks pods, not Deployments, so Argo CD does not see the digest it pins as drift.
 - CI: Checkov, Gitleaks over the full history, kubeconform, Kyverno policy tests, `terraform validate`, shellcheck, SHA-pinned actions and a least-privilege token.
 
-## Terraform (AWS production equivalent, never applied)
+## Terraform (AWS production equivalent; the full design was never applied)
 
 - VPC across 3 explicit AZs with private, public and isolated database subnets.
 - EKS (official module v21): spot nodes in dev, on-demand in production, and the API endpoint restricted to allowed CIDRs (`0.0.0.0/0` is rejected by validation).
