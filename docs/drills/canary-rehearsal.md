@@ -67,5 +67,5 @@ What it took to get there, kept because it is the useful part:
 2. **Cancelled apply, stale lock.** Cancelling that run left the node group still creating and the S3 state lock in place,
    so the always-run destroy could not take the lock. I deleted the node group by hand, added a `destroy-only` mode that
    skips the lock, and made it remove the stale lock file once the state is empty.
-3. Cost of the three attempts: about one hour of EKS control plane and about 25 minutes of two `t3.small` nodes, well under
+3. Cost of the three attempts: about an hour and a half of EKS control plane and about 25 minutes of two `t3.small` nodes, well under
    a dollar.
