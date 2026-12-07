@@ -46,7 +46,7 @@ echo "== broken release v3 (stable probe running in parallel)"
 $K delete pod stable-probe --ignore-not-found --wait=true >/dev/null
 # shellcheck disable=SC2016 # the probe script is expanded inside the pod
 $K run stable-probe --image=paypoint-frontend:v1 --image-pull-policy=Never --restart=Never \
-  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"stable-probe","image":"paypoint-frontend:v1","imagePullPolicy":"Never","command":["sh","-c","ok=0; fail=0; for i in $(seq 1 240); do if wget -q -O /dev/null -T 2 http://frontend-stable:8080/; then ok=$((ok+1)); else fail=$((fail+1)); fi; sleep 0.5; done; echo ok=$ok fail=$fail"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' >/dev/null
+  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"stable-probe","image":"paypoint-frontend:v1","imagePullPolicy":"Never","command":["sh","-c","ok=0; fail=0; for i in $(seq 1 240); do if wget -q -O /dev/null -T 2 http://frontend-stable:8080/; then ok=$((ok+1)); else fail=$((fail+1)); echo \"failed at $(date -u +%H:%M:%S)\"; fi; sleep 0.5; done; echo ok=$ok fail=$fail"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' >/dev/null
 $K wait --for=condition=Ready pod/stable-probe --timeout=60s >/dev/null
 t_bad0=$SECONDS
 $K patch rollout frontend --type=json -p '[
@@ -68,7 +68,8 @@ $K patch rollout frontend --type=json -p '[
 t_fix=$(wait_phase Healthy 180)
 
 $K wait --for=jsonpath='{.status.phase}'=Succeeded pod/stable-probe --timeout=180s >/dev/null
-probe=$($K logs stable-probe | tail -1)
+$K logs stable-probe > "$(dirname "$OUT")/stable-probe.log"
+probe=$(tail -1 "$(dirname "$OUT")/stable-probe.log")
 stable_ok=${probe#ok=}; stable_ok=${stable_ok%% *}
 stable_fail=${probe##*fail=}
 
