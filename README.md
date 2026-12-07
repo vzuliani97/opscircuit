@@ -2,6 +2,7 @@
 
 *Formerly PlatformOps.*
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vzuliani97/opscircuit/badge)](https://scorecard.dev/viewer/?uri=github.com/vzuliani97/opscircuit)
 [![CI](https://github.com/vzuliani97/opscircuit/actions/workflows/ci.yml/badge.svg)](https://github.com/vzuliani97/opscircuit/actions/workflows/ci.yml)
 
 A local-first platform engineering and incident-operations lab. It delivers and operates [NekoBet](https://github.com/vzuliani97/nekobet), whose code, images and namespace keep its original name, `paypoint`: Kubernetes manifests with Kustomize, GitOps with Argo CD, Prometheus and Grafana with alerts, hardened workloads, game-day drills with a postmortem, and the AWS production equivalent in Terraform. Everything runs locally at zero cost on a 3-node kind cluster.
