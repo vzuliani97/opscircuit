@@ -127,6 +127,7 @@ spec:
         app: frontend
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
@@ -148,6 +149,13 @@ spec:
             tcpSocket:
               port: http
             periodSeconds: 2
+          # Found by the rehearsal: when the canary step scales the stable ReplicaSet down,
+          # nginx exited before the pod left the Service endpoints and the stable probe saw
+          # 2 failed requests out of 240. A short preStop sleep lets endpoints update first.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           resources:
             requests: { cpu: 20m, memory: 32Mi }
             limits: { memory: 64Mi }
