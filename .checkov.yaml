@@ -2,6 +2,7 @@
 # so the decision is reviewable instead of hidden.
 directory:
   - /src/terraform/aws
+  - /src/terraform/aws-rehearsal
   - /src/rendered
 framework:
   - terraform
