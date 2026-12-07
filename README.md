@@ -17,7 +17,8 @@ A small team ships a transactional service to Kubernetes and has to keep it up. 
 
 [`canary.yml`](.github/workflows/canary.yml) creates a kind cluster with Argo Rollouts and checks two releases of the
 PayPoint frontend: a healthy one is promoted after a canary analysis of its HTTP error rate, and a broken one
-(starts fine, answers 500) is aborted while the stable service keeps answering (240/240 probe requests).
+(starts fine, answers 500) is aborted while the stable service keeps answering (240/240 probe requests in 3 consecutive runs, after a
+`preStop` drain fixed 2 dropped requests the rehearsal itself had exposed).
 Record: [docs/drills/canary-rehearsal.md](docs/drills/canary-rehearsal.md).
 
 ## What I built
