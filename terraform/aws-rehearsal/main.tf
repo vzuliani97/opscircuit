@@ -2,12 +2,9 @@
 # Differences from ../aws (the production design, never applied): no NAT gateway, no RDS and no KMS key, so
 # the run costs cents; nodes sit in public subnets with no inbound rule beyond the cluster's own, and the API
 # endpoint only accepts the runner's address.
-data "aws_availability_zones" "available" {
-  state = "available"
-}
-
 locals {
-  azs = slice(data.aws_availability_zones.available.names, 0, 2)
+  # Two fixed zones: a rehearsal does not need the zone list to follow new AWS zones.
+  azs = ["${var.region}a", "${var.region}b"]
 }
 
 module "vpc" {
