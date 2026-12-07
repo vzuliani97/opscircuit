@@ -56,7 +56,7 @@ $K patch rollout frontend --type=json -p '[
 sleep 3
 wait_phase Degraded 300 >/dev/null
 t_abort=$(( SECONDS - t_bad0 ))
-aborted_msg=$($K get rollout frontend -o jsonpath='{.status.message}')
+aborted_msg=$($K get rollout frontend -o jsonpath='{.status.message}' | sed 's/\\/\\\\/g; s/"/\\"/g')
 rs_after_abort=$(stable_hash)
 analysis_result=$($K get analysisrun -o jsonpath='{range .items[*]}{.status.phase}{" "}{end}')
 
@@ -94,5 +94,5 @@ cat > "$OUT" <<JSON
   "limitations": "Replica-weighted canary (no traffic router); one run on a single-node kind cluster."
 }
 JSON
-cat "$OUT"
+python3 -m json.tool "$OUT"   # fails the run if the report is not valid JSON
 [ "$status" = PASS ]
