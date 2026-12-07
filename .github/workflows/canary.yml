@@ -37,7 +37,8 @@ jobs:
         run: |
           kind load docker-image paypoint-frontend:v1 --name canary
           kubectl create namespace argo-rollouts
-          kubectl apply -n argo-rollouts \
+          # Server-side apply: the CRDs exceed the client-side last-applied annotation limit.
+          kubectl apply --server-side -n argo-rollouts \
             -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
           kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=180s
       - name: Rehearse healthy and broken releases
