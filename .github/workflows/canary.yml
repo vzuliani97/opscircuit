@@ -1,0 +1,63 @@
+name: canary-rehearsal
+
+# Builds the PayPoint (NekoBet) frontend, creates a kind cluster, installs Argo
+# Rollouts and runs scripts/canary-rehearsal.sh: a healthy release is promoted,
+# a broken one is aborted by the canary analysis while stable keeps serving.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 7 * * 1"
+  pull_request:
+    paths: ["rollouts/**", "scripts/canary-rehearsal.sh", ".github/workflows/canary.yml"]
+
+permissions:
+  contents: read
+
+env:
+  ARGO_ROLLOUTS_VERSION: v1.10.2
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vzuliani97/nekobet
+          path: nekobet
+          persist-credentials: false
+      - name: Build the frontend image
+        run: docker build -t paypoint-frontend:v1 nekobet/frontend
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: canary
+      - name: Load the image and install Argo Rollouts
+        run: |
+          kind load docker-image paypoint-frontend:v1 --name canary
+          kubectl create namespace argo-rollouts
+          # Server-side apply: the CRDs exceed the client-side last-applied annotation limit.
+          kubectl apply --server-side -n argo-rollouts \
+            -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
+          kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=180s
+      - name: Rehearse healthy and broken releases
+        run: ./scripts/canary-rehearsal.sh
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Canary rehearsal"
+            echo '```json'
+            cat reports/canary-rehearsal.json 2>/dev/null || echo '{"status":"NOT_RUN"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n canary-lab get rollout,rs,pods,analysisrun -o wide || true
+          kubectl -n canary-lab describe rollout frontend | tail -40 || true
+          kubectl -n argo-rollouts logs deploy/argo-rollouts --tail=80 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: canary-rehearsal, path: reports/, retention-days: 30 }

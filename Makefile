@@ -12,7 +12,7 @@ K8S_SCHEMA_VERSION := 1.33.0
 KYVERNO_VERSION := v1.19.1
 WORKLOAD_POLICIES := policies/restricted-pods.yaml policies/require-resources-and-probes.yaml policies/require-image-tag.yaml
 
-.PHONY: drill-outage drill-bad-deploy drill-unsigned-image drill-report policies up tools cluster images secrets deploy observability argocd gitops-secret gitops argocd-password \
+.PHONY: canary-rehearsal drill-outage drill-bad-deploy drill-unsigned-image drill-report policies up tools cluster images secrets deploy observability argocd gitops-secret gitops argocd-password \
         argocd-ui smoke status validate tf-validate down
 
 ## Full local platform: cluster + PayPoint + Prometheus/Grafana
@@ -126,3 +126,7 @@ tf-validate:
 
 down:
 	$(KIND) delete cluster --name $(CLUSTER)
+
+## Canary rehearsal on the current kind context (needs Argo Rollouts and paypoint-frontend:v1 loaded). CI: canary.yml
+canary-rehearsal:
+	./scripts/canary-rehearsal.sh
