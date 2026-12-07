@@ -22,6 +22,22 @@ request: the kind of failure that health checks miss and canary analysis is mean
 
 Abort reason recorded by Argo Rollouts: `Metric "error-rate" assessed Failed due to failed (1) > failureLimit (0)`.
 
+## Second run: the stable service dropped requests
+
+The next run (same manifests) failed its own check: the probe on the **stable** service saw 2 of 240 requests
+fail during the broken release. The canary step scales the stable ReplicaSet from 4 to 2 pods, and nginx exited on
+SIGTERM before Kubernetes removed those pods from the Service endpoints. The fix is a 5 s `preStop` sleep (and a
+15 s grace period), so endpoints update before the process stops.
+
+| Run (after the fix) | Trigger | v2 promoted (s) | v3 aborted (s) | Stable probe |
+|---|---|---:|---:|---|
+| 47742135602 | pull_request | 17 | 21 | 240 ok, 0 failed |
+| 47742185558 | workflow_dispatch | 20 | 20 | 240 ok, 0 failed |
+| 47742197823 | workflow_dispatch | 18 | 21 | 240 ok, 0 failed |
+
+The failing run did not record failure timestamps, so the cause is the most likely explanation rather than a
+proven one; the probe now logs the time of every failed request (`reports/stable-probe.log`).
+
 ## Notes and limits
 - The first CI attempt failed before the rehearsal: Argo Rollouts' CRDs exceed the client-side apply annotation
   limit; installing with `kubectl apply --server-side` fixed it.
