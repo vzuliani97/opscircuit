@@ -1,0 +1,48 @@
+# Canary rehearsal: healthy release promoted, broken release aborted
+
+Workflow: [`canary.yml`](../../.github/workflows/canary.yml) · Script: [`scripts/canary-rehearsal.sh`](../../scripts/canary-rehearsal.sh) · Manifests: [`rollouts/lab.yaml`](../../rollouts/lab.yaml)
+
+## Setup
+kind cluster on a GitHub Actions runner, Argo Rollouts v1.10.2, PayPoint (NekoBet) frontend built from source.
+The Rollout has 4 replicas and three steps: `setWeight: 50` (2 canary pods), a job-based analysis that sends
+40 requests to the **canary service only** and fails above a 5% error rate, then `setWeight: 100`.
+
+The broken release is a config change that starts and passes a TCP readiness probe but answers 500 to every
+request: the kind of failure that health checks miss and canary analysis is meant to catch.
+
+## First passing run (run 47740252398, 2026-12-07)
+
+| Step | Result | Seconds |
+|---|---|---:|
+| v1 deployed | Healthy | 4 |
+| v2 (healthy) | analysis Successful, promoted | 19 |
+| v3 (broken) | analysis Failed, rollout aborted, stable unchanged | 20 |
+| Desired state fixed to v2 | Healthy | 0 |
+| Probe on the stable service during v3 | 240 ok, 0 failed | — |
+
+Abort reason recorded by Argo Rollouts: `Metric "error-rate" assessed Failed due to failed (1) > failureLimit (0)`.
+
+## Second run: the stable service dropped requests
+
+The next run (same manifests) failed its own check: the probe on the **stable** service saw 2 of 240 requests
+fail during the broken release. The canary step scales the stable ReplicaSet from 4 to 2 pods, and nginx exited on
+SIGTERM before Kubernetes removed those pods from the Service endpoints. The fix is a 5 s `preStop` sleep (and a
+15 s grace period), so endpoints update before the process stops.
+
+| Run (after the fix) | Trigger | v2 promoted (s) | v3 aborted (s) | Stable probe |
+|---|---|---:|---:|---|
+| 47742135602 | pull_request | 17 | 21 | 240 ok, 0 failed |
+| 47742185558 | workflow_dispatch | 20 | 20 | 240 ok, 0 failed |
+| 47742197823 | workflow_dispatch | 18 | 21 | 240 ok, 0 failed |
+
+The failing run did not record failure timestamps, so the cause is the most likely explanation rather than a
+proven one; the probe now logs the time of every failed request (`reports/stable-probe.log`).
+
+## Notes and limits
+- The first CI attempt failed before the rehearsal: Argo Rollouts' CRDs exceed the client-side apply annotation
+  limit; installing with `kubectl apply --server-side` fixed it.
+- Replica-weighted canary: without a traffic router (Istio, NGINX, Gateway API) the weight is a pod ratio,
+  not an exact share of requests. The analysis avoids that by probing the canary service directly.
+- Fixing the desired state takes 0 s because v2 is still the stable ReplicaSet; in GitOps the same fix is a
+  revert commit that Argo CD syncs.
+- One run on a single-node cluster; numbers vary between runs.

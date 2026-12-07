@@ -1,0 +1,185 @@
+# Canary rehearsal: Argo Rollouts with a job-based analysis that measures the
+# HTTP error rate of the canary pods only. Applied by scripts/canary-rehearsal.sh.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: canary-lab
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# The frontend's nginx config proxies /api to "backend"; the name must resolve
+# for nginx to start. No backend runs here: the rehearsal only serves "/".
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: canary-lab
+spec:
+  ports:
+    - port: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-stable
+  namespace: canary-lab
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-canary
+  namespace: canary-lab
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: http-error-rate
+  namespace: canary-lab
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: error-rate
+      count: 1
+      failureLimit: 0
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 60
+            template:
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 101
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: probe
+                    # Reuses the frontend image (busybox wget) so no extra image is pulled.
+                    image: paypoint-frontend:v1
+                    imagePullPolicy: Never
+                    command: ["sh", "-c"]
+                    args:
+                      - |
+                        fail=0; n=40
+                        for i in $(seq 1 $n); do
+                          wget -q -O /dev/null -T 2 "http://{{args.service}}:8080/" || fail=$((fail+1))
+                          sleep 0.25
+                        done
+                        echo "canary errors: $fail/$n"
+                        # Fail the analysis above a 5% error rate (2 of 40).
+                        [ "$fail" -le 2 ]
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests: { cpu: 10m, memory: 16Mi }
+                      limits: { memory: 32Mi }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: frontend
+  namespace: canary-lab
+spec:
+  replicas: 4
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: frontend
+  strategy:
+    canary:
+      canaryService: frontend-canary
+      stableService: frontend-stable
+      abortScaleDownDelaySeconds: 0
+      steps:
+        # No traffic router: the weight is a replica ratio (2 of 4 pods), not an exact 50% of requests.
+        - setWeight: 50
+        - analysis:
+            templates:
+              - templateName: http-error-rate
+            args:
+              - name: service
+                value: frontend-canary
+        - setWeight: 100
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: paypoint-frontend:v1
+          imagePullPolicy: Never
+          env:
+            - name: RELEASE
+              value: v1
+          ports:
+            - name: http
+              containerPort: 8080
+          # TCP readiness on purpose: a release that starts but answers 500 must
+          # reach the canary analysis, which is the control under test.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+          # Found by the rehearsal: when the canary step scales the stable ReplicaSet down,
+          # nginx exited before the pod left the Service endpoints and the stable probe saw
+          # 2 failed requests out of 240. A short preStop sleep lets endpoints update first.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# The "bad release": a config change that starts fine but answers 500 everywhere.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-broken
+  namespace: canary-lab
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / { return 500; }
+    }
