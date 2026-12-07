@@ -2,7 +2,7 @@ name: eks-rehearsal
 
 # Manual only. Creates a small EKS cluster in the sandbox account, deploys the NekoBet frontend by a
 # signature-verified digest, runs the same canary rehearsal as on kind, then destroys everything and fails
-# if anything tagged with this run is left. Costs cents: no NAT gateway, no database, two spot nodes,
+# if anything tagged with this run is left. Costs cents: no NAT gateway, no database, two t3.small nodes,
 # about 40 minutes of cluster time.
 on:
   workflow_dispatch:
@@ -100,7 +100,7 @@ jobs:
       - name: "B-07/B-08: canary rehearsal on EKS (healthy promoted, broken aborted)"
         env:
           PULL_POLICY: IfNotPresent
-          ENVIRONMENT: Amazon EKS (sandbox account, 2 spot t3.medium nodes)
+          ENVIRONMENT: Amazon EKS (sandbox account, 2 t3.small nodes)
           LIMITATIONS: Replica-weighted canary (no traffic router); one run on an ephemeral two-node EKS cluster.
         run: ./scripts/canary-rehearsal.sh
 
