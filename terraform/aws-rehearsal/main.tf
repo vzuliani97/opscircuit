@@ -1,6 +1,6 @@
 # Ephemeral rehearsal cluster: created, exercised and destroyed in one workflow run (about 30 minutes).
 # Differences from ../aws (the production design, never applied): no NAT gateway, no RDS and no KMS key, so
-# the run costs cents; nodes sit in public subnets with no inbound rule beyond the cluster's own, and the API
+# the run costs cents; two t3.small nodes sit in public subnets with no inbound rule beyond the cluster's own, and the API
 # endpoint only accepts the runner's address.
 locals {
   # Two fixed zones: a rehearsal does not need the zone list to follow new AWS zones.
@@ -62,8 +62,10 @@ module "eks" {
 
   eks_managed_node_groups = {
     rehearsal = {
-      instance_types                = ["t3.medium"]
-      capacity_type                 = "SPOT"
+      # The sandbox account is on the AWS free plan, which only launches free-tier instance types
+      # (t3.medium spot was refused with InvalidParameterCombination). t3.small fits 11 pods per node.
+      instance_types                = ["t3.small"]
+      capacity_type                 = "ON_DEMAND"
       min_size                      = 1
       max_size                      = 2
       desired_size                  = 2
