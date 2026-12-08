@@ -63,12 +63,12 @@ module "eks" {
   eks_managed_node_groups = {
     rehearsal = {
       # The sandbox account is on the AWS free plan, which only launches free-tier instance types
-      # (t3.medium spot was refused with InvalidParameterCombination). t3.small fits 11 pods per node.
+      # (t3.medium spot was refused with InvalidParameterCombination). t3.small fits 11 pods per node; three nodes leave room for Kyverno and Argo CD.
       instance_types                = ["t3.small"]
       capacity_type                 = "ON_DEMAND"
       min_size                      = 1
-      max_size                      = 2
-      desired_size                  = 2
+      max_size                      = 3
+      desired_size                  = 3
       iam_role_permissions_boundary = var.permissions_boundary_arn
     }
   }
