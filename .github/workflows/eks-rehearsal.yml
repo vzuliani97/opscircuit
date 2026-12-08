@@ -2,7 +2,7 @@ name: eks-rehearsal
 
 # Manual only. Creates a small EKS cluster in the sandbox account, deploys the NekoBet frontend by a
 # signature-verified digest, runs the same canary rehearsal as on kind, then destroys everything and fails
-# if anything tagged with this run is left. Costs cents: no NAT gateway, no database, two t3.small nodes,
+# if anything tagged with this run is left. Costs cents: no NAT gateway, no database, three t3.small nodes,
 # about 40 minutes of cluster time.
 on:
   workflow_dispatch:
@@ -23,6 +23,7 @@ concurrency:
 env:
   ARGO_ROLLOUTS_VERSION: v1.10.2
   KYVERNO_VERSION: v1.19.1
+  ARGOCD_VERSION: v3.5.6
   IMAGE_REPO: ghcr.io/vzuliani97/paypoint-frontend
   TF_DIR: terraform/aws-rehearsal
 
@@ -123,7 +124,7 @@ jobs:
         if: inputs.mode == 'rehearse'
         env:
           PULL_POLICY: IfNotPresent
-          ENVIRONMENT: Amazon EKS (sandbox account, 2 t3.small nodes)
+          ENVIRONMENT: Amazon EKS (sandbox account, 3 t3.small nodes)
           LIMITATIONS: Replica-weighted canary (no traffic router); one run on an ephemeral two-node EKS cluster.
         run: ./scripts/canary-rehearsal.sh
 
@@ -155,6 +156,17 @@ jobs:
           PY
           cat reports/admission.json
           test "$signed_ok" = true && test "$unsigned_ok" = false && grep -q '"denial_message": true' reports/admission.json
+
+      - name: "B-06: GitOps with Argo CD, manual drift undone by self-heal"
+        if: inputs.mode == 'rehearse'
+        run: |
+          # Core install: controller, repo server, Redis and ApplicationSet, no UI or SSO. Enough for sync and self-heal.
+          kubectl create namespace argocd
+          kubectl apply -n argocd --server-side --force-conflicts \
+            -f "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/core-install.yaml" > /dev/null
+          kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+          kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=300s
+          REVISION="$GITHUB_SHA" ./scripts/gitops-drift-drill.sh
 
       - name: Diagnostics on failure
         if: failure()
@@ -221,6 +233,9 @@ jobs:
           if a := load("reports/admission.json"):
               print(f"- admission (Kyverno ImageValidatingPolicy): signed digest admitted {a['signed_index_digest_admitted']}, "
                     f"unsigned digest of the same image admitted {a['unsigned_platform_digest_admitted']}")
+          if g := load("reports/gitops-drift.json"):
+              print(f"- GitOps (Argo CD {os.environ.get('ARGOCD_VERSION')}): synced and healthy in {g['seconds']['initial_sync_to_healthy']} s; "
+                    f"manual drift (scale to 0 + ConfigMap edit) undone in {g['seconds']['manual_drift_to_restored']} s")
           if z := load("reports/residual.json"):
               print(f"- destroy: {os.environ.get('DESTROY_SECONDS', '?')} s; leftovers {z}")
           PY

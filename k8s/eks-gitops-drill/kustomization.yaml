@@ -1,0 +1,8 @@
+# Desired state for the GitOps drill on EKS: Argo CD syncs this directory at the commit under test and must
+# undo any change made directly in the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gitops-drill
+resources:
+  - configmap.yaml
+  - deployment.yaml
