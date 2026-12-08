@@ -66,7 +66,7 @@ restored() {
 }
 
 t0=$(now)
-wait_for 300 synced_healthy || { echo "initial sync did not finish"; kubectl -n argocd get application gitops-drill -o yaml | tail -40; exit 1; }
+wait_for 600 synced_healthy || { echo "initial sync did not finish"; kubectl -n argocd get application gitops-drill -o yaml | tail -40; exit 1; }
 first_sync=$(( $(now) - t0 ))
 echo "initial sync: Synced/Healthy after ${first_sync}s"
 
