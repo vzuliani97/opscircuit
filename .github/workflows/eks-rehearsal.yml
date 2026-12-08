@@ -160,6 +160,8 @@ jobs:
       - name: "B-06: GitOps with Argo CD, manual drift undone by self-heal"
         if: inputs.mode == 'rehearse'
         run: |
+          # The canary is done: free its pods so the drill does not wait for room on three small nodes.
+          kubectl delete namespace canary-lab admission-test --wait=true --timeout=180s
           # Core install: controller, repo server, Redis and ApplicationSet, no UI or SSO. Enough for sync and self-heal.
           kubectl create namespace argocd
           kubectl apply -n argocd --server-side --force-conflicts \
@@ -174,6 +176,9 @@ jobs:
           kubectl -n canary-lab get rollout,rs,pods,analysisrun -o wide || true
           kubectl -n canary-lab describe rollout frontend | tail -40 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -30 || true
+          kubectl -n gitops-drill get pods -o wide || true
+          kubectl -n gitops-drill describe pods | grep -A12 -E "^Events:|Conditions:" | tail -40 || true
+          kubectl describe nodes | grep -E "^Name:|Allocated resources|pods:|cpu |memory " | head -30 || true
 
       # A fresh session: the first one may be close to its one-hour limit by now.
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
