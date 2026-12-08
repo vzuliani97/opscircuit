@@ -83,3 +83,19 @@ installed before the canary, so the canary ran with signature checks on every po
 
 The first attempt ran these probes in `canary-lab`, where Pod Security "restricted" rejected both bare pods before
 Kyverno saw them; the probes now use their own namespace so the check measures the policy, not Pod Security.
+
+### With GitOps ([run 47969510469](https://github.com/vzuliani97/opscircuit/actions/runs/47969510469))
+
+All in one job on three `t3.small` nodes: canary (v2 promoted in 21 s, v3 aborted in 33 s, stable 240/240), admission
+(signed digest admitted, unsigned digest denied), then Argo CD v3.5.6 core:
+
+| Step | Result |
+|---|---|
+| Sync `k8s/eks-gitops-drill` at the commit under test | Synced/Healthy in 10 s |
+| Hand-made drift: `deployment/web` 2 → 0 replicas, `configmap/web-config` MODE desired → tampered | restored by self-heal in 7 s (2/2 ready, MODE=desired) |
+| Destroy | 688 s; 0 resources in Terraform state, no cluster |
+
+Three earlier attempts failed and each taught something: the core install has no `default` AppProject (the drill now
+creates a narrow one), the drill pods waited for room while the canary still ran (its namespace is now deleted first),
+and nginx in the frontend image exits when the `backend` upstream name does not resolve (the drill now carries the same
+stub Service as the canary lab).
