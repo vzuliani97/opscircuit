@@ -107,7 +107,7 @@ status:
 ## (the image-signature test needs network: it checks GHCR and Sigstore). Also runs in CI.
 validate: tools secrets
 	@mkdir -p rendered
-	@for dir in k8s/overlays/local k8s/overlays/gitops observability; do \
+	@for dir in k8s/overlays/local k8s/overlays/gitops k8s/eks-gitops-drill observability; do \
 		out=rendered/$$(echo $$dir | tr / -).yaml; echo "== $$dir"; \
 		kubectl kustomize $$dir > $$out || exit 1; \
 		$(KUBECONFORM) -strict -summary -kubernetes-version $(K8S_SCHEMA_VERSION) $$out || exit 1; \
