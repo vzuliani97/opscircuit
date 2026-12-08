@@ -69,3 +69,17 @@ What it took to get there, kept because it is the useful part:
    skips the lock, and made it remove the stale lock file once the state is empty.
 3. Cost of the three attempts: about an hour and a half of EKS control plane and about 25 minutes of two `t3.small` nodes, well under
    a dollar.
+
+### With admission control ([run 47946836110](https://github.com/vzuliani97/opscircuit/actions/runs/47946836110))
+
+Kyverno v1.19.1 and `policies/verify-nekobet-images.yaml` (an `ImageValidatingPolicy`, cosign keyless, Rekor) were
+installed before the canary, so the canary ran with signature checks on every pod: v2 promoted in 23 s, v3 aborted in
+37 s, stable probe 240/240. Then, as server-side dry runs in a separate namespace:
+
+| Image reference | Result |
+|---|---|
+| the signed multi-arch index digest | admitted |
+| the `linux/amd64` manifest digest of the same image (same bytes, nobody signed this digest) | denied: *The image is not signed by NekoBet's CI on main.* |
+
+The first attempt ran these probes in `canary-lab`, where Pod Security "restricted" rejected both bare pods before
+Kyverno saw them; the probes now use their own namespace so the check measures the policy, not Pod Security.
