@@ -18,14 +18,30 @@ wait_for() { # wait_for <timeout-s> <command...>
   done
 }
 
+# The core install has no "default" project (argocd-server creates it), and a narrow project is safer anyway:
+# only this repository, only the drill namespace, and Namespace as the one cluster-scoped kind.
 cat <<APP | kubectl apply -f - >/dev/null
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: gitops-drill
+  namespace: argocd
+spec:
+  sourceRepos: [$REPO_URL]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: $NS
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: gitops-drill
   namespace: argocd
 spec:
-  project: default
+  project: gitops-drill
   source:
     repoURL: $REPO_URL
     targetRevision: $REVISION
