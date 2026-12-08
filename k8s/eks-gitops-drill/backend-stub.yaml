@@ -1,0 +1,9 @@
+# The frontend's nginx config proxies /api to "backend"; nginx refuses to start if the name does not resolve
+# (the first EKS run crash-looped without it). No backend runs here: the drill only serves "/".
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  ports:
+    - port: 3000
