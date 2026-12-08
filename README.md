@@ -26,6 +26,10 @@ Terraform design ([`terraform/aws-rehearsal`](terraform/aws-rehearsal)) creates 
 the sandbox account (722 s), the frontend is deployed by a digest whose cosign signature must come from NekoBet's CI on
 `main`, the same rehearsal passes (v2 promoted in 19 s, v3 aborted in 21 s, stable probe 240/240), and everything is
 destroyed in the same job (683 s; 0 resources left in state, no cluster, VPC or security group left).
+A later run ([run](https://github.com/vzuliani97/opscircuit/actions/runs/47946836110)) adds admission control: Kyverno and the `verify-nekobet-images` policy are installed first,
+so every canary pod is admitted only because its image is signed by NekoBet's CI on `main`; then a server-side dry run
+admits the signed digest and refuses the `linux/amd64` manifest of the same image, a digest nobody signed, with
+*"The image is not signed by NekoBet's CI on main."*
 
 ## What I built
 
