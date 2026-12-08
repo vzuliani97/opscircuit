@@ -30,6 +30,10 @@ A later run ([run](https://github.com/vzuliani97/opscircuit/actions/runs/4794683
 so every canary pod is admitted only because its image is signed by NekoBet's CI on `main`; then a server-side dry run
 admits the signed digest and refuses the `linux/amd64` manifest of the same image, a digest nobody signed, with
 *"The image is not signed by NekoBet's CI on main."*
+The full run ([run](https://github.com/vzuliani97/opscircuit/actions/runs/47969510469)) then adds GitOps: Argo CD (core install, a project limited to this repository and one
+namespace) syncs [`k8s/eks-gitops-drill`](k8s/eks-gitops-drill) at the commit under test (Synced/Healthy in 10 s); the
+drill scales the Deployment to zero and edits its ConfigMap by hand, and self-heal restores git's state in 7 s. One job,
+about 40 minutes: create (769 s), canary, admission, GitOps, destroy (688 s), nothing left in Terraform state.
 
 ## What I built
 
@@ -134,7 +138,7 @@ A Python tool ([`tools/drill_report`](tools/drill_report/drill_report.py), `make
 | **Self-heal**: Deployment deleted by hand | Recreated by Argo CD in 2 s | Drill 2026-10-30 |
 | CI on GitHub (validate, Kyverno policy tests, Terraform, Checkov, Gitleaks, shellcheck) | Green | Actions tab |
 | **n8n incident automation lab**: authenticated Alertmanager webhook, validation, deduplication, enrichment, bounded retry, dead letters, replay, restart | 15/15 integration tests, locally and in CI | [Verification](docs/INCIDENT_AUTOMATION_VERIFICATION.md) |
-| **Terraform applied on AWS** | Full design: **never applied**. Cut-down EKS rehearsal: applied, canary PASS, destroyed with no leftovers | [run](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221) |
+| **Terraform applied on AWS** | Full design: **never applied**. Cut-down EKS rehearsal: applied, canary + admission + GitOps drift PASS, destroyed with no leftovers | [run](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221) |
 
 ## Architecture
 
