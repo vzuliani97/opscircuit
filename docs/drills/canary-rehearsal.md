@@ -99,3 +99,10 @@ Three earlier attempts failed and each taught something: the core install has no
 creates a narrow one), the drill pods waited for room while the canary still ran (its namespace is now deleted first),
 and nginx in the frontend image exits when the `backend` upstream name does not resolve (the drill now carries the same
 stub Service as the canary lab).
+
+### A leftover the check missed (found 2026-12-09)
+
+A manual inventory two days later found one `opscircuit` launch template from the first, cancelled run (free, but still
+a leftover). The workflow's check had looked only at resources tagged with the current run id, through the tagging index,
+which also lags behind deletions. I deleted the template, and the check now asks EKS, EC2 and CloudWatch Logs directly
+for anything with the project tag from any run: clusters, instances, VPCs, launch templates and log groups must all be 0.
