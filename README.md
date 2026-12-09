@@ -1,11 +1,19 @@
-# OpsCircuit — Cloud Delivery & Incident Automation Lab
-
-*Formerly PlatformOps.*
+# OpsCircuit: Kubernetes delivery and incident automation
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vzuliani97/opscircuit/badge)](https://scorecard.dev/viewer/?uri=github.com/vzuliani97/opscircuit)
 [![CI](https://github.com/vzuliani97/opscircuit/actions/workflows/ci.yml/badge.svg)](https://github.com/vzuliani97/opscircuit/actions/workflows/ci.yml)
 
-A local-first platform engineering and incident-operations lab. It delivers and operates [NekoBet](https://github.com/vzuliani97/nekobet), whose code, images and namespace keep its original name, `paypoint`: Kubernetes manifests with Kustomize, GitOps with Argo CD, Prometheus and Grafana with alerts, hardened workloads, game-day drills with a postmortem, and the AWS production equivalent in Terraform. Everything runs locally at zero cost on a 3-node kind cluster.
+A Kubernetes platform that ships a payments app safely and pages the right person once: GitOps with Argo CD, canary
+releases that abort a broken version on their own, admission that only runs signed images, and Prometheus alerts
+turned into one deduplicated incident. It runs locally on kind at zero cost, and the same rehearsal also ran on real
+EKS 1.34, built by Terraform from CI and destroyed in the same job.
+
+**Run it:** `make up` (Docker and kubectl, about 5 minutes), then `make drill-outage` or `make validate`. See [Quick start](#quick-start).
+
+**Proof:** on EKS a broken release aborted in 21 s with 240/240 stable probes and 0 resources left
+([run](https://github.com/vzuliani97/opscircuit/actions/runs/47931856221)) · a drill found an outage alert that could
+never fire, now fixed ([postmortem](docs/incidents/2026-10-30-postmortem.md)) · **tests in CI:** 15 integration tests
+for the incident flow, 29 policy tests, 39/39 manifests schema-validated.
 
 **Problem:** applications go down, get misconfigured or receive broken releases. The team has to notice fast, protect users, and recover with one command.
 
